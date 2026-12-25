@@ -16,28 +16,27 @@ class SymplaClient
     public function __construct(
         private TurboStreamDecoder $decoder,
         #[Config('services.sympla.url')] private string $url,
-        #[Config('services.sympla.city')] private string $city,
         #[Config('services.sympla.timezone')] private string $timezone,
         #[Config('services.sympla.connect_timeout')] private int $connectTimeout,
         #[Config('services.sympla.timeout')] private int $timeout,
     ) {}
 
     /**
-     * Fetch the experiences happening today in the configured city.
+     * Fetch the experiences happening today in the given city slug (e.g. "sao-paulo-sp").
      *
      * @return list<Experience>
      *
      * @throws ConnectionException
      * @throws RequestException
      */
-    public function todayExperiences(): array
+    public function todayExperiences(string $city): array
     {
         $payload = Http::accept('*/*')
             ->connectTimeout($this->connectTimeout)
             ->timeout($this->timeout)
             ->get($this->url, [
                 'dt' => 'hoje',
-                'city' => $this->city,
+                'city' => $city,
                 '_routes' => self::SEARCH_ROUTE,
             ])
             ->throw()
