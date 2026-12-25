@@ -7,41 +7,8 @@ beforeEach(function () {
     Http::preventStrayRequests();
 });
 
-test('it decodes the sympla turbo-stream payload into a flat event list', function () {
-    Http::fake([
-        'www.sympla.com.br/eventos.data*' => Http::response([
-            ['_1' => 2],
-            'routes/search/Search',
-            ['_3' => 4],
-            'data',
-            ['_5' => 6],
-            'events',
-            ['_7' => 8],
-            'items',
-            [9, 10],
-            ['_11' => 12, '_13' => 14, '_15' => 16, '_17' => 18, '_19' => 20, '_21' => 22, '_23' => 24],
-            ['_11' => 25, '_13' => 26, '_15' => 16, '_17' => 18, '_19' => -5, '_21' => 27, '_23' => -5],
-            'title',
-            'ANTÍGONA: 1964',
-            'path',
-            'https://www.sympla.com.br/evento/antigona-1964/3643900',
-            'location',
-            'São Paulo, SP',
-            'startsAt',
-            1797544800,
-            'endsAt',
-            1797976800,
-            'image',
-            'https://images.sympla.com.br/antigona.png',
-            'price',
-            ['_28' => 29],
-            'Free online talk',
-            'https://www.sympla.com.br/evento/free-talk/1',
-            'https://images.sympla.com.br/talk.png',
-            'from',
-            2399,
-        ]),
-    ]);
+it('returns today experiences decoded from the sympla payload', function () {
+    Http::fake(['www.sympla.com.br/eventos.data*' => Http::response($this->fixture('sympla/search-two-events.json'))]);
 
     $this->getJson('/api/experience?city=sao-paulo-sp')
         ->assertOk()
@@ -68,18 +35,10 @@ test('it decodes the sympla turbo-stream payload into a flat event list', functi
 
     Http::assertSent(fn ($request) => $request->hasHeader('Accept', '*/*')
         && $request['city'] === 'sao-paulo-sp'
-        && ! str_contains($request->url(), 'headers'));
+        && $request['dt'] === 'hoje');
 });
 
-test('it fails when sympla responds with a server error', function () {
-    Http::fake([
-        'www.sympla.com.br/eventos.data*' => Http::response('', 500),
-    ]);
-
-    $this->getJson('/api/experience?city=sao-paulo-sp')->assertServerError();
-});
-
-test('it rejects requests without a valid city slug with 422', function (array $query) {
+it('returns 422 when the city is not a valid slug', function (array $query) {
     $this->getJson('/api/experience?'.http_build_query($query))
         ->assertUnprocessable()
         ->assertJsonValidationErrors('city');
@@ -92,28 +51,76 @@ test('it rejects requests without a valid city slug with 422', function (array $
     'too long' => [['city' => str_repeat('a', 65)]],
 ]);
 
-test('it caches experiences per city for 20 minutes', function () {
+it('returns 404 when sympla does not know the city', function () {
+    Http::fake(['www.sympla.com.br/eventos.data*' => Http::response(
+        [['_1' => 2], 'routes/search/Search', ['_3' => 4], 'error', ['ErrorResponse', 5, 6, 7], 'City not found', 404, ''],
+        404,
+    )]);
+
+    $this->getJson('/api/experience?city=unknown-city')
+        ->assertNotFound()
+        ->assertExactJson(['message' => 'City not found.']);
+});
+
+it('returns 502 when sympla cannot provide the experiences', function (mixed $symplaResponse) {
+    Http::fake(['www.sympla.com.br/eventos.data*' => $symplaResponse]);
+
+    $this->getJson('/api/experience?city=sao-paulo-sp')
+        ->assertStatus(502)
+        ->assertExactJson(['message' => 'Experiences are temporarily unavailable. Please try again later.']);
+})->with([
+    'server error' => fn () => Http::response('', 500),
+    'connection failure' => fn () => Http::failedConnection(),
+    'payload without the events list' => fn () => Http::response([['_1' => 2], 'routes/search/Search', 'unexpected']),
+    'malformed turbo-stream payload' => fn () => Http::response([['not-a-key-reference' => 1], 'value']),
+]);
+
+it('does not cache failed sympla responses', function () {
+    Http::fake(['www.sympla.com.br/eventos.data*' => Http::sequence()
+        ->push('', 500)
+        ->push($this->fixture('sympla/search-two-events.json')),
+    ]);
+
+    $this->getJson('/api/experience?city=sao-paulo-sp')->assertStatus(502);
+    $this->getJson('/api/experience?city=sao-paulo-sp')->assertOk()->assertJsonCount(2);
+});
+
+it('serves cached experiences when the same city is requested again in any casing', function () {
+    // Serialize like the file and redis stores do, so the cache.serializable_classes allow-list is exercised.
     config(['cache.stores.array.serialize' => true]);
-    Http::fake(['www.sympla.com.br/eventos.data*' => Http::response(symplaPayloadWithOneEvent())]);
+    Http::fake(['www.sympla.com.br/eventos.data*' => Http::response($this->fixture('sympla/search-two-events.json'))]);
 
-    $first = $this->getJson('/api/experience?city=sao-paulo-sp')->assertOk()->json();
-    $this->getJson('/api/experience?city=SAO-PAULO-SP')->assertOk()->assertExactJson($first);
+    $firstResponse = $this->getJson('/api/experience?city=sao-paulo-sp')->assertOk()->json();
+
+    $this->getJson('/api/experience?city=SAO-PAULO-SP')->assertOk()->assertExactJson($firstResponse);
     Http::assertSentCount(1);
+});
 
+it('caches each city separately', function () {
+    Http::fake(['www.sympla.com.br/eventos.data*' => Http::response($this->fixture('sympla/search-two-events.json'))]);
+
+    $this->getJson('/api/experience?city=sao-paulo-sp')->assertOk();
     $this->getJson('/api/experience?city=rio-de-janeiro-rj')->assertOk();
+
     Http::assertSentCount(2);
+});
+
+it('refreshes the cached experiences after 20 minutes', function () {
+    Http::fake(['www.sympla.com.br/eventos.data*' => Http::response($this->fixture('sympla/search-two-events.json'))]);
+
+    $this->getJson('/api/experience?city=sao-paulo-sp')->assertOk();
 
     $this->travel(19)->minutes();
     $this->getJson('/api/experience?city=sao-paulo-sp')->assertOk();
-    Http::assertSentCount(2);
+    Http::assertSentCount(1);
 
     $this->travel(2)->minutes();
     $this->getJson('/api/experience?city=sao-paulo-sp')->assertOk();
-    Http::assertSentCount(3);
+    Http::assertSentCount(2);
 });
 
-test('it does not serve the previous day experiences after midnight', function () {
-    Http::fake(['www.sympla.com.br/eventos.data*' => Http::response(symplaPayloadWithOneEvent())]);
+it('does not serve the previous day experiences after midnight', function () {
+    Http::fake(['www.sympla.com.br/eventos.data*' => Http::response($this->fixture('sympla/search-two-events.json'))]);
 
     $this->travelTo(Carbon::parse('2026-12-25 23:55', 'America/Sao_Paulo'));
     $this->getJson('/api/experience?city=sao-paulo-sp')->assertOk();
@@ -123,26 +130,3 @@ test('it does not serve the previous day experiences after midnight', function (
 
     Http::assertSentCount(2);
 });
-
-/**
- * @return list<mixed>
- */
-function symplaPayloadWithOneEvent(): array
-{
-    return [
-        ['_1' => 2],
-        'routes/search/Search',
-        ['_3' => 4],
-        'data',
-        ['_5' => 6],
-        'events',
-        ['_7' => 8],
-        'items',
-        [9],
-        ['_10' => 11, '_12' => 13],
-        'title',
-        'Jazz na praça',
-        'startsAt',
-        1797544800,
-    ];
-}

@@ -3,7 +3,6 @@
 namespace App\Services\Sympla;
 
 use App\Data\Experience;
-use Carbon\CarbonImmutable;
 use Illuminate\Container\Attributes\Config;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
@@ -13,10 +12,12 @@ class SymplaClient
 {
     private const string SEARCH_ROUTE = 'routes/search/Search';
 
+    private const string DATE_FILTER_TODAY = 'hoje';
+
     public function __construct(
         private TurboStreamDecoder $decoder,
+        private SymplaExperienceMapper $mapper,
         #[Config('services.sympla.url')] private string $url,
-        #[Config('services.sympla.timezone')] private string $timezone,
         #[Config('services.sympla.connect_timeout')] private int $connectTimeout,
         #[Config('services.sympla.timeout')] private int $timeout,
     ) {}
@@ -26,35 +27,22 @@ class SymplaClient
      *
      * @return list<Experience>
      *
-     * @throws ConnectionException
-     * @throws RequestException
+     * @throws CityNotFoundException
+     * @throws SymplaUnavailableException
      */
     public function todayExperiences(string $city): array
     {
-        $payload = Http::accept('*/*')
-            ->connectTimeout($this->connectTimeout)
-            ->timeout($this->timeout)
-            ->get($this->url, [
-                'dt' => 'hoje',
-                'city' => $city,
-                '_routes' => self::SEARCH_ROUTE,
-            ])
-            ->throw()
-            ->json();
-
-        $decoded = is_array($payload) ? $this->decoder->decode($payload) : null;
-
-        $items = data_get($decoded, self::SEARCH_ROUTE.'.data.events.items');
+        $items = data_get($this->search($city), self::SEARCH_ROUTE.'.data.events.items');
 
         if (! is_array($items)) {
-            return [];
+            throw SymplaUnavailableException::unexpectedPayload($city, 'the events list is missing.');
         }
 
         $experiences = [];
 
         foreach ($items as $item) {
             if (is_array($item)) {
-                $experiences[] = $this->toExperience($item);
+                $experiences[] = $this->mapper->toExperience($item);
             }
         }
 
@@ -62,26 +50,40 @@ class SymplaClient
     }
 
     /**
-     * Map a decoded Sympla event, discarding values with unexpected types.
+     * Request today's search page and decode its turbo-stream payload.
      *
-     * @param  array<array-key, mixed>  $event
+     * @throws CityNotFoundException
+     * @throws SymplaUnavailableException
      */
-    private function toExperience(array $event): Experience
+    private function search(string $city): mixed
     {
-        $string = fn (mixed $value): ?string => is_string($value) ? $value : null;
-        $date = fn (mixed $value): ?CarbonImmutable => is_int($value)
-            ? CarbonImmutable::createFromTimestamp($value, $this->timezone)
-            : null;
-        $priceFrom = data_get($event, 'price.from');
+        try {
+            $payload = Http::accept('*/*')
+                ->connectTimeout($this->connectTimeout)
+                ->timeout($this->timeout)
+                ->get($this->url, [
+                    'dt' => self::DATE_FILTER_TODAY,
+                    'city' => $city,
+                    '_routes' => self::SEARCH_ROUTE,
+                ])
+                ->throw()
+                ->json();
+        } catch (RequestException $exception) {
+            throw $exception->response->notFound()
+                ? CityNotFoundException::forCity($city, $exception)
+                : SymplaUnavailableException::requestFailed($city, $exception);
+        } catch (ConnectionException $exception) {
+            throw SymplaUnavailableException::requestFailed($city, $exception);
+        }
 
-        return new Experience(
-            title: $string($event['title'] ?? null),
-            path: $string($event['path'] ?? null),
-            location: $string($event['location'] ?? null),
-            startsAt: $date($event['startsAt'] ?? null),
-            endsAt: $date($event['endsAt'] ?? null),
-            image: $string($event['image'] ?? null),
-            priceFrom: is_int($priceFrom) ? $priceFrom : null,
-        );
+        if (! is_array($payload)) {
+            throw SymplaUnavailableException::unexpectedPayload($city, 'the body is not a turbo-stream array.');
+        }
+
+        try {
+            return $this->decoder->decode($payload);
+        } catch (MalformedTurboStreamException $exception) {
+            throw SymplaUnavailableException::unexpectedPayload($city, $exception->getMessage(), $exception);
+        }
     }
 }

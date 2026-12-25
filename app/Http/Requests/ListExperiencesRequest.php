@@ -7,6 +7,10 @@ use Illuminate\Support\Str;
 
 class ListExperiencesRequest extends FormRequest
 {
+    private const string CITY_SLUG_PATTERN = '/^[a-z0-9]+(?:-[a-z0-9]+)*$/';
+
+    private const int CITY_MAX_LENGTH = 64;
+
     /**
      * Get the validation rules that apply to the request.
      *
@@ -15,7 +19,7 @@ class ListExperiencesRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'city' => ['required', 'string', 'max:64', 'regex:/^[a-z0-9]+(?:-[a-z0-9]+)*$/'],
+            'city' => ['required', 'string', 'max:'.self::CITY_MAX_LENGTH, 'regex:'.self::CITY_SLUG_PATTERN],
         ];
     }
 

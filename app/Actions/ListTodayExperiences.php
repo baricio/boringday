@@ -3,11 +3,11 @@
 namespace App\Actions;
 
 use App\Data\Experience;
+use App\Services\Sympla\CityNotFoundException;
 use App\Services\Sympla\SymplaClient;
+use App\Services\Sympla\SymplaUnavailableException;
 use Carbon\CarbonImmutable;
 use Illuminate\Container\Attributes\Config;
-use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
 
 class ListTodayExperiences
@@ -27,8 +27,8 @@ class ListTodayExperiences
      *
      * @return list<Experience>
      *
-     * @throws ConnectionException
-     * @throws RequestException
+     * @throws CityNotFoundException
+     * @throws SymplaUnavailableException
      */
     public function handle(string $city): array
     {
