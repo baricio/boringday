@@ -1,11 +1,11 @@
 <?php
 
+use App\Http\Controllers\ExperienceController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
-use App\Http\Controllers\ExperienceController;
 
 Route::get('/user', function (Request $request) {
     return $request->user();
 })->middleware('auth:sanctum');
 
-Route::get('/experience', [ExperienceController::class, 'index']);
+Route::get('/experience', ExperienceController::class);

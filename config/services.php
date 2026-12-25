@@ -28,6 +28,14 @@ return [
         'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
     ],
 
+    'sympla' => [
+        'url' => env('SYMPLA_URL', 'https://www.sympla.com.br/eventos.data'),
+        'city' => env('SYMPLA_CITY', 'sao-paulo-sp'),
+        'timezone' => env('SYMPLA_TIMEZONE', 'America/Sao_Paulo'),
+        'connect_timeout' => (int) env('SYMPLA_CONNECT_TIMEOUT', 3),
+        'timeout' => (int) env('SYMPLA_TIMEOUT', 10),
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),
