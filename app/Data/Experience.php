@@ -8,7 +8,7 @@ readonly class Experience
 {
     public function __construct(
         public ?string $title,
-        public ?string $path,
+        public ?string $url,
         public ?string $location,
         public ?CarbonImmutable $startsAt,
         public ?CarbonImmutable $endsAt,

@@ -15,7 +15,7 @@ it('returns today experiences decoded from the sympla payload', function () {
         ->assertExactJson([
             [
                 'title' => 'ANTÍGONA: 1964',
-                'path' => 'https://www.sympla.com.br/evento/antigona-1964/3643900',
+                'url' => 'https://www.sympla.com.br/evento/antigona-1964/3643900',
                 'location' => 'São Paulo, SP',
                 'startsAt' => '2026-12-17T19:00:00-03:00',
                 'endsAt' => '2026-12-22T19:00:00-03:00',
@@ -24,7 +24,7 @@ it('returns today experiences decoded from the sympla payload', function () {
             ],
             [
                 'title' => 'Free online talk',
-                'path' => 'https://www.sympla.com.br/evento/free-talk/1',
+                'url' => 'https://www.sympla.com.br/evento/free-talk/1',
                 'location' => 'São Paulo, SP',
                 'startsAt' => '2026-12-17T19:00:00-03:00',
                 'endsAt' => null,

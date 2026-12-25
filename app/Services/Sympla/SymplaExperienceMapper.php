@@ -21,7 +21,7 @@ class SymplaExperienceMapper
     {
         return new Experience(
             title: $this->stringOrNull($event['title'] ?? null),
-            path: $this->stringOrNull($event['path'] ?? null),
+            url: $this->stringOrNull($event['path'] ?? null),
             location: $this->stringOrNull($event['location'] ?? null),
             startsAt: $this->timestampToDate($event['startsAt'] ?? null),
             endsAt: $this->timestampToDate($event['endsAt'] ?? null),

@@ -14,6 +14,12 @@ class ListTodayExperiences
 {
     private const int CACHE_TTL_MINUTES = 20;
 
+    /**
+     * Bump whenever the Experience shape changes, so entries serialized with the
+     * old shape are never unserialized into the new class.
+     */
+    private const int CACHE_VERSION = 2;
+
     public function __construct(
         private SymplaClient $sympla,
         #[Config('services.sympla.timezone')] private string $timezone,
@@ -35,7 +41,7 @@ class ListTodayExperiences
         $today = CarbonImmutable::now($this->timezone)->toDateString();
 
         return Cache::remember(
-            "experiences:{$city}:{$today}",
+            'experiences:v'.self::CACHE_VERSION.":{$city}:{$today}",
             now()->addMinutes(self::CACHE_TTL_MINUTES),
             fn (): array => $this->sympla->todayExperiences($city),
         );
