@@ -42,7 +42,7 @@ test('it decodes the sympla turbo-stream payload into a flat event list', functi
         ]),
     ]);
 
-    $this->getJson('/api/event')
+    $this->getJson('/api/experience')
         ->assertOk()
         ->assertExactJson([
             [
@@ -74,5 +74,5 @@ test('it fails when sympla responds with a server error', function () {
         'www.sympla.com.br/eventos.data*' => Http::response('', 500),
     ]);
 
-    $this->getJson('/api/event')->assertServerError();
+    $this->getJson('/api/experience')->assertServerError();
 });
