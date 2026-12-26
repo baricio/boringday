@@ -2,6 +2,7 @@
 
 **Bored? Find out what is happening today in your Brazilian city.**
 
+[![Tests](https://github.com/baricio/boringday/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/baricio/boringday/actions/workflows/tests.yml)
 [![PHP](https://img.shields.io/badge/PHP-%5E8.3-777BB4?logo=php&logoColor=white)](https://www.php.net)
 [![Laravel](https://img.shields.io/badge/Laravel-13-FF2D20?logo=laravel&logoColor=white)](https://laravel.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -31,8 +32,8 @@ No database, Node.js or API key is needed. The default cache driver stores files
 ## Getting started
 
 ```bash
-git clone https://github.com/<your-user>/boringday-server.git
-cd boringday-server
+git clone https://github.com/baricio/boringday.git
+cd boringday
 
 composer setup   # installs dependencies, creates .env and generates APP_KEY
 composer dev     # starts the server at http://localhost:8000
@@ -167,7 +168,7 @@ composer types:check  # static analysis with PHPStan (Larastan)
 php artisan test      # test suite only (Pest)
 ```
 
-The same `composer ci:check` runs in GitHub Actions on every push to `main` and on pull requests.
+The same `composer ci:check` runs in GitHub Actions on every push to `master` and on pull requests.
 
 ```text
 app/
