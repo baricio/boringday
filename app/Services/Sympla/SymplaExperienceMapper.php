@@ -8,8 +8,11 @@ use Illuminate\Container\Attributes\Config;
 
 class SymplaExperienceMapper
 {
+    /** 9999-12-31T23:59:59Z, since later dates cannot be stored and read back reliably. */
+    private const int MAX_TIMESTAMP = 253402300799;
+
     public function __construct(
-        #[Config('services.sympla.timezone')] private string $timezone,
+        #[Config('experiences.timezone')] private string $timezone,
     ) {}
 
     /**
@@ -20,6 +23,7 @@ class SymplaExperienceMapper
     public function toExperience(array $event): Experience
     {
         return new Experience(
+            source: SymplaClient::NAME,
             title: $this->stringOrNull($event['title'] ?? null),
             url: $this->stringOrNull($event['path'] ?? null),
             location: $this->stringOrNull($event['location'] ?? null),
@@ -42,6 +46,10 @@ class SymplaExperienceMapper
 
     private function timestampToDate(mixed $value): ?CarbonImmutable
     {
-        return is_int($value) ? CarbonImmutable::createFromTimestamp($value, $this->timezone) : null;
+        if (! is_int($value) || $value < 0 || $value > self::MAX_TIMESTAMP) {
+            return null;
+        }
+
+        return CarbonImmutable::createFromTimestamp($value, $this->timezone);
     }
 }

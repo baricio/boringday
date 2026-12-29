@@ -7,7 +7,7 @@
 [![Laravel](https://img.shields.io/badge/Laravel-13-FF2D20?logo=laravel&logoColor=white)](https://laravel.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-BoringDay Server is a small, stateless JSON API. Give it a city and it returns the experiences happening **today** there: shows, talks, workshops, parties and more. Events come from [Sympla](https://www.sympla.com.br), a Brazilian ticketing platform.
+BoringDay Server is a small JSON API. Give it a city and it returns the experiences happening **today** there: shows, talks, workshops, parties and more. Events come from [Sympla](https://www.sympla.com.br), a Brazilian ticketing platform, and are stored in SQLite. Other event APIs can be [added as providers](#adding-a-provider).
 
 ## Table of contents
 
@@ -17,6 +17,7 @@ BoringDay Server is a small, stateless JSON API. Give it a city and it returns t
 - [Usage examples](#usage-examples)
 - [Configuration](#configuration)
 - [How it works](#how-it-works)
+- [Adding a provider](#adding-a-provider)
 - [Development](#development)
 - [License](#license)
 
@@ -26,8 +27,9 @@ BoringDay Server is a small, stateless JSON API. Give it a city and it returns t
 | --- | --- |
 | [PHP](https://www.php.net/downloads) | 8.3 or newer (CI runs 8.5) |
 | [Composer](https://getcomposer.org/download/) | 2.x |
+| PHP extension `pdo_sqlite` | SQLite 3.26 or newer |
 
-No database, Node.js or API key is needed. The default cache driver stores files on disk.
+No database server, Node.js or API key is needed. Data is stored in the `database/database.sqlite` file, which `composer setup` creates.
 
 ## Getting started
 
@@ -35,9 +37,11 @@ No database, Node.js or API key is needed. The default cache driver stores files
 git clone https://github.com/baricio/boringday.git
 cd boringday
 
-composer setup   # installs dependencies, creates .env and generates APP_KEY
+composer setup   # installs dependencies, creates .env, generates APP_KEY and creates the database
 composer dev     # starts the server at http://localhost:8000
 ```
+
+When updating an existing installation, run `php artisan migrate` to create the tables.
 
 Check that it works:
 
@@ -67,6 +71,7 @@ curl "http://localhost:8000/api/experience?city=sao-paulo-sp"
 ```json
 [
   {
+    "source": "sympla",
     "title": "ANTÍGONA: 1964",
     "url": "https://www.sympla.com.br/evento/antigona-1964/3643900",
     "location": "São Paulo, SP",
@@ -78,16 +83,17 @@ curl "http://localhost:8000/api/experience?city=sao-paulo-sp"
 ]
 ```
 
-An empty array means there are no experiences today.
+An empty array means there are no experiences today. If a provider without stored data for today is unavailable, an empty result is a `502` instead.
 
 **Response fields**
 
-Every field can be `null` if Sympla does not provide it.
+Every field except `source` can be `null` if the provider does not supply it.
 
 | Field | Type | Description |
 | --- | --- | --- |
+| `source` | string | Provider the experience came from, for example `sympla`. |
 | `title` | string | Experience name. |
-| `url` | string | Link to the experience page on Sympla. |
+| `url` | string | Link to the experience page on the provider's site. |
 | `location` | string | Venue or city. |
 | `startsAt` | string | Start date and time, ISO 8601. |
 | `endsAt` | string | End date and time, ISO 8601. |
@@ -101,8 +107,8 @@ All errors are JSON.
 | Status | When | Body |
 | --- | --- | --- |
 | `422 Unprocessable Content` | `city` is missing or not a valid slug. | Laravel validation errors under `errors.city`. |
-| `404 Not Found` | Sympla does not know the city. | `{"message": "City not found."}` |
-| `502 Bad Gateway` | Sympla is unreachable or returned an unexpected response. | `{"message": "Experiences are temporarily unavailable. Please try again later."}` |
+| `404 Not Found` | No provider knows the city. | `{"message": "City not found."}` |
+| `502 Bad Gateway` | There are no experiences to return, and at least one provider is unreachable or sent an unexpected response with nothing stored for today. | `{"message": "Experiences are temporarily unavailable. Please try again later."}` |
 
 ### Other endpoints
 
@@ -141,23 +147,57 @@ for (const { title, startsAt, price } of experiences) {
 
 ## Configuration
 
-Settings live in `.env`, which `composer setup` creates from `.env.example`. All Sympla variables are optional.
+Settings live in `.env`, which `composer setup` creates from `.env.example`. All variables below are optional.
 
 | Variable | Default | Description |
 | --- | --- | --- |
+| `EXPERIENCES_TTL_MINUTES` | `30` | How long stored experiences are served before the provider is called again. |
+| `EXPERIENCES_RETENTION_DAYS` | `3` | How many days of experiences to keep, including today. The minimum is `1`. |
+| `EXPERIENCES_TIMEZONE` | `America/Sao_Paulo` | Timezone that defines what "today" means and the offset of the dates in the response. Falls back to `SYMPLA_TIMEZONE`, its former name. |
+| `DB_DATABASE` | `database/database.sqlite` | Absolute path to the SQLite file. |
 | `SYMPLA_URL` | `https://www.sympla.com.br/eventos.data` | Sympla search endpoint. |
-| `SYMPLA_TIMEZONE` | `America/Sao_Paulo` | Timezone that defines what "today" means. |
 | `SYMPLA_CONNECT_TIMEOUT` | `3` | Connection timeout, in seconds. |
 | `SYMPLA_TIMEOUT` | `10` | Total request timeout, in seconds. |
-| `CACHE_STORE` | `file` | Laravel cache driver. |
 
 ## How it works
 
 1. The request is validated and the city slug is normalized to lowercase.
-2. The API asks Sympla for today's events in that city and decodes the response.
-3. Events are mapped to the JSON shape above.
+2. For each provider in `config/experiences.php`, experiences stored less than **30 minutes** ago are read from SQLite.
+3. If they are missing or expired, the provider is called and its answer replaces the stored one, even when it has no experiences.
+4. The results of all providers are merged into the JSON shape above.
 
-Results are cached for **20 minutes** per city and per day. The day follows `SYMPLA_TIMEZONE`, so a cached list is never served as "today" after midnight. Failed requests are not cached.
+Each answer is stored as a snapshot per provider, city and day (`experience_snapshots`), with its experiences in a standard format (`experiences`). The day follows `EXPERIENCES_TIMEZONE`, so a stored list is never served as "today" after midnight.
+
+**When a provider fails** or no longer recognizes the city, its stored experiences for today are returned even if expired, and the failure is logged. The other providers are not affected. Failures never change stored data, and the provider is called again on the next request.
+
+**When the database fails to store an answer**, the failure is logged and the experiences just fetched are returned. The provider is called again on the next request.
+
+**Retention:** by default, today and the 2 previous days are kept. Older experiences are deleted only after a provider's answer is stored, so no scheduled task is needed. Without requests, or while every provider is failing, old data stays in the file until the next successful refresh, but it is never returned.
+
+## Adding a provider
+
+1. Create a class in `app/Services/<Provider>` that implements `App\Contracts\ExperienceProvider`:
+
+   ```php
+   class AcmeClient implements ExperienceProvider
+   {
+       public function name(): string
+       {
+           return 'acme'; // unique and stable: stored in the database and returned as "source"
+       }
+
+       public function todayExperiences(string $city): array
+       {
+           // Convert the "city-name-uf" slug, call the API and return a list of App\Data\Experience.
+       }
+   }
+   ```
+
+2. Throw `CityNotFoundException` when the API does not know the city and `ProviderUnavailableException` for any other failure, including timeouts and unexpected payloads. Both are in `App\Services\Experiences`.
+3. Add its URL, credentials and timeouts to `config/services.php` and `.env.example`.
+4. Add the class to `providers` in `config/experiences.php`. The order there is the order of the results.
+
+Storage, refresh and fallback then work without further changes. Providers are called one after another, and the same event listed by two providers appears twice.
 
 ## Development
 
@@ -172,12 +212,15 @@ The same `composer ci:check` runs in GitHub Actions on every push to `master` an
 
 ```text
 app/
-├── Actions/     # Use cases (ListTodayExperiences)
+├── Actions/     # Use cases (ListTodayExperiences, LoadProviderExperiences)
+├── Contracts/   # Interface every provider implements
 ├── Data/        # Plain data objects (Experience)
 ├── Http/        # Controller, form request and API resource
-└── Services/    # Sympla client, response decoder and mapper
+├── Models/      # Stored snapshots and experiences
+└── Services/    # Experience gateway and one folder per provider (Sympla)
 tests/
-├── Feature/     # HTTP tests
+├── Fakes/       # Fake provider
+├── Feature/     # HTTP and database tests
 ├── Fixtures/    # Recorded Sympla payloads
 └── Unit/        # Service tests
 ```

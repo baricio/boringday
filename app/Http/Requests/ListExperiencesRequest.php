@@ -32,7 +32,7 @@ class ListExperiencesRequest extends FormRequest
     }
 
     /**
-     * Normalize the city so "Sao-Paulo-SP" and "sao-paulo-sp" share the same cache entry.
+     * Normalize the city so "Sao-Paulo-SP" and "sao-paulo-sp" share the same stored experiences.
      */
     protected function prepareForValidation(): void
     {

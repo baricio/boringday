@@ -14,6 +14,7 @@ it('returns today experiences decoded from the sympla payload', function () {
         ->assertOk()
         ->assertExactJson([
             [
+                'source' => 'sympla',
                 'title' => 'ANTÍGONA: 1964',
                 'url' => 'https://www.sympla.com.br/evento/antigona-1964/3643900',
                 'location' => 'São Paulo, SP',
@@ -23,6 +24,7 @@ it('returns today experiences decoded from the sympla payload', function () {
                 'price' => ['from' => 2399],
             ],
             [
+                'source' => 'sympla',
                 'title' => 'Free online talk',
                 'url' => 'https://www.sympla.com.br/evento/free-talk/1',
                 'location' => 'São Paulo, SP',
@@ -75,7 +77,7 @@ it('returns 502 when sympla cannot provide the experiences', function (mixed $sy
     'malformed turbo-stream payload' => fn () => Http::response([['not-a-key-reference' => 1], 'value']),
 ]);
 
-it('does not cache failed sympla responses', function () {
+it('does not store failed sympla responses', function () {
     Http::fake(['www.sympla.com.br/eventos.data*' => Http::sequence()
         ->push('', 500)
         ->push($this->fixture('sympla/search-two-events.json')),
@@ -85,9 +87,7 @@ it('does not cache failed sympla responses', function () {
     $this->getJson('/api/experience?city=sao-paulo-sp')->assertOk()->assertJsonCount(2);
 });
 
-it('serves cached experiences when the same city is requested again in any casing', function () {
-    // Serialize like the file and redis stores do, so the cache.serializable_classes allow-list is exercised.
-    config(['cache.stores.array.serialize' => true]);
+it('serves stored experiences when the same city is requested again in any casing', function () {
     Http::fake(['www.sympla.com.br/eventos.data*' => Http::response($this->fixture('sympla/search-two-events.json'))]);
 
     $firstResponse = $this->getJson('/api/experience?city=sao-paulo-sp')->assertOk()->json();
@@ -96,7 +96,7 @@ it('serves cached experiences when the same city is requested again in any casin
     Http::assertSentCount(1);
 });
 
-it('caches each city separately', function () {
+it('stores each city separately', function () {
     Http::fake(['www.sympla.com.br/eventos.data*' => Http::response($this->fixture('sympla/search-two-events.json'))]);
 
     $this->getJson('/api/experience?city=sao-paulo-sp')->assertOk();
@@ -105,12 +105,13 @@ it('caches each city separately', function () {
     Http::assertSentCount(2);
 });
 
-it('refreshes the cached experiences after 20 minutes', function () {
+it('refreshes the stored experiences after 30 minutes', function () {
     Http::fake(['www.sympla.com.br/eventos.data*' => Http::response($this->fixture('sympla/search-two-events.json'))]);
 
+    $this->travelTo(Carbon::parse('2026-12-25 12:00', 'America/Sao_Paulo'));
     $this->getJson('/api/experience?city=sao-paulo-sp')->assertOk();
 
-    $this->travel(19)->minutes();
+    $this->travel(29)->minutes();
     $this->getJson('/api/experience?city=sao-paulo-sp')->assertOk();
     Http::assertSentCount(1);
 
@@ -129,4 +130,31 @@ it('does not serve the previous day experiences after midnight', function () {
     $this->getJson('/api/experience?city=sao-paulo-sp')->assertOk();
 
     Http::assertSentCount(2);
+});
+
+it('serves the expired experiences of today when sympla fails', function () {
+    Http::fake(['www.sympla.com.br/eventos.data*' => Http::sequence()
+        ->push($this->fixture('sympla/search-two-events.json'))
+        ->push('', 500),
+    ]);
+
+    $this->travelTo(Carbon::parse('2026-12-25 12:00', 'America/Sao_Paulo'));
+    $firstResponse = $this->getJson('/api/experience?city=sao-paulo-sp')->assertOk()->json();
+
+    $this->travel(31)->minutes();
+    $this->getJson('/api/experience?city=sao-paulo-sp')->assertOk()->assertExactJson($firstResponse);
+    Http::assertSentCount(2);
+});
+
+it('returns 502 when sympla fails and only experiences from yesterday are stored', function () {
+    Http::fake(['www.sympla.com.br/eventos.data*' => Http::sequence()
+        ->push($this->fixture('sympla/search-two-events.json'))
+        ->push('', 500),
+    ]);
+
+    $this->travelTo(Carbon::parse('2026-12-25 23:55', 'America/Sao_Paulo'));
+    $this->getJson('/api/experience?city=sao-paulo-sp')->assertOk();
+
+    $this->travelTo(Carbon::parse('2026-12-26 00:05', 'America/Sao_Paulo'));
+    $this->getJson('/api/experience?city=sao-paulo-sp')->assertStatus(502);
 });

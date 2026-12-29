@@ -3,47 +3,61 @@
 namespace App\Actions;
 
 use App\Data\Experience;
-use App\Services\Sympla\CityNotFoundException;
-use App\Services\Sympla\SymplaClient;
-use App\Services\Sympla\SymplaUnavailableException;
-use Carbon\CarbonImmutable;
-use Illuminate\Container\Attributes\Config;
-use Illuminate\Support\Facades\Cache;
+use App\Services\Experiences\CityNotFoundException;
+use App\Services\Experiences\ExperienceGateway;
+use App\Services\Experiences\ProviderUnavailableException;
 
 class ListTodayExperiences
 {
-    private const int CACHE_TTL_MINUTES = 20;
-
-    /**
-     * Bump whenever the Experience shape changes, so entries serialized with the
-     * old shape are never unserialized into the new class.
-     */
-    private const int CACHE_VERSION = 2;
-
     public function __construct(
-        private SymplaClient $sympla,
-        #[Config('services.sympla.timezone')] private string $timezone,
+        private ExperienceGateway $gateway,
+        private LoadProviderExperiences $loadProviderExperiences,
     ) {}
 
     /**
-     * List today's experiences in the given city, cached per city and day.
+     * List today's experiences in the given city, merging the results of every provider.
      *
-     * The day is part of the cache key so entries cached just before midnight
-     * are not served as "today" once the next day starts.
+     * One experience is enough to succeed: the failures of the other providers are only reported.
+     * An empty list means that every provider that knows the city answered today, now or earlier, with none.
      *
      * @return list<Experience>
      *
-     * @throws CityNotFoundException
-     * @throws SymplaUnavailableException
+     * @throws CityNotFoundException When every provider answers that it does not know the city.
+     * @throws ProviderUnavailableException When there are no experiences to return and at least one provider is unavailable.
      */
     public function handle(string $city): array
     {
-        $today = CarbonImmutable::now($this->timezone)->toDateString();
+        $results = [];
+        $unavailable = [];
+        $cityNotFound = null;
 
-        return Cache::remember(
-            'experiences:v'.self::CACHE_VERSION.":{$city}:{$today}",
-            now()->addMinutes(self::CACHE_TTL_MINUTES),
-            fn (): array => $this->sympla->todayExperiences($city),
-        );
+        foreach ($this->gateway->providers() as $provider) {
+            try {
+                $results[] = $this->loadProviderExperiences->handle($provider, $city);
+            } catch (ProviderUnavailableException $exception) {
+                $unavailable[] = $exception;
+            } catch (CityNotFoundException $exception) {
+                $cityNotFound = $exception;
+            }
+        }
+
+        $experiences = array_merge(...$results);
+
+        // The exception thrown below is reported by the exception handler.
+        $thrown = $experiences === [] ? array_shift($unavailable) : null;
+
+        foreach ($unavailable as $exception) {
+            report($exception);
+        }
+
+        if ($thrown !== null) {
+            throw $thrown;
+        }
+
+        if ($results === [] && $cityNotFound !== null) {
+            throw $cityNotFound;
+        }
+
+        return $experiences;
     }
 }
