@@ -83,7 +83,7 @@ curl "http://localhost:8000/api/experience?city=sao-paulo-sp"
 ]
 ```
 
-An empty array means there are no experiences today.
+An empty array means there are no experiences today. If a provider without stored data for today is unavailable, an empty result is a `502` instead.
 
 **Response fields**
 
@@ -108,7 +108,7 @@ All errors are JSON.
 | --- | --- | --- |
 | `422 Unprocessable Content` | `city` is missing or not a valid slug. | Laravel validation errors under `errors.city`. |
 | `404 Not Found` | No provider knows the city. | `{"message": "City not found."}` |
-| `502 Bad Gateway` | No provider returned experiences, at least one is unreachable or sent an unexpected response, and nothing is stored for today. | `{"message": "Experiences are temporarily unavailable. Please try again later."}` |
+| `502 Bad Gateway` | There are no experiences to return, and at least one provider is unreachable or sent an unexpected response with nothing stored for today. | `{"message": "Experiences are temporarily unavailable. Please try again later."}` |
 
 ### Other endpoints
 
@@ -152,7 +152,7 @@ Settings live in `.env`, which `composer setup` creates from `.env.example`. All
 | Variable | Default | Description |
 | --- | --- | --- |
 | `EXPERIENCES_TTL_MINUTES` | `30` | How long stored experiences are served before the provider is called again. |
-| `EXPERIENCES_RETENTION_DAYS` | `3` | Experiences from more than this many days ago are deleted. |
+| `EXPERIENCES_RETENTION_DAYS` | `3` | How many days of experiences to keep, including today. The minimum is `1`. |
 | `EXPERIENCES_TIMEZONE` | `America/Sao_Paulo` | Timezone that defines what "today" means and the offset of the dates in the response. Falls back to `SYMPLA_TIMEZONE`, its former name. |
 | `DB_DATABASE` | `database/database.sqlite` | Absolute path to the SQLite file. |
 | `SYMPLA_URL` | `https://www.sympla.com.br/eventos.data` | Sympla search endpoint. |
@@ -168,9 +168,11 @@ Settings live in `.env`, which `composer setup` creates from `.env.example`. All
 
 Each answer is stored as a snapshot per provider, city and day (`experience_snapshots`), with its experiences in a standard format (`experiences`). The day follows `EXPERIENCES_TIMEZONE`, so a stored list is never served as "today" after midnight.
 
-**When a provider fails**, its stored experiences for today are returned even if expired, and the failure is logged. The other providers are not affected. Failures never change stored data, and the provider is called again on the next request.
+**When a provider fails** or no longer recognizes the city, its stored experiences for today are returned even if expired, and the failure is logged. The other providers are not affected. Failures never change stored data, and the provider is called again on the next request.
 
-**Retention:** storing new experiences also deletes the ones from more than 3 days ago, so no scheduled task is needed. Without requests, old data stays in the file until the next refresh, but it is never returned.
+**When the database fails to store an answer**, the failure is logged and the experiences just fetched are returned. The provider is called again on the next request.
+
+**Retention:** by default, today and the 2 previous days are kept. Older experiences are deleted only after a provider's answer is stored, so no scheduled task is needed. Without requests, or while every provider is failing, old data stays in the file until the next successful refresh, but it is never returned.
 
 ## Adding a provider
 

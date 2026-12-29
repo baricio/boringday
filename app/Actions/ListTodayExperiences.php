@@ -17,12 +17,13 @@ class ListTodayExperiences
     /**
      * List today's experiences in the given city, merging the results of every provider.
      *
-     * One answer is enough to succeed: the failures of the other providers are only reported.
+     * One experience is enough to succeed: the failures of the other providers are only reported.
+     * An empty list means that every provider that knows the city answered today, now or earlier, with none.
      *
      * @return list<Experience>
      *
      * @throws CityNotFoundException When every provider answers that it does not know the city.
-     * @throws ProviderUnavailableException When no provider answers with experiences and at least one is unavailable.
+     * @throws ProviderUnavailableException When there are no experiences to return and at least one provider is unavailable.
      */
     public function handle(string $city): array
     {
@@ -40,8 +41,10 @@ class ListTodayExperiences
             }
         }
 
+        $experiences = array_merge(...$results);
+
         // The exception thrown below is reported by the exception handler.
-        $thrown = $results === [] ? array_shift($unavailable) ?? $cityNotFound : null;
+        $thrown = $experiences === [] ? array_shift($unavailable) : null;
 
         foreach ($unavailable as $exception) {
             report($exception);
@@ -51,6 +54,10 @@ class ListTodayExperiences
             throw $thrown;
         }
 
-        return array_merge(...$results);
+        if ($results === [] && $cityNotFound !== null) {
+            throw $cityNotFound;
+        }
+
+        return $experiences;
     }
 }

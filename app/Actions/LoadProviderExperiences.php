@@ -11,6 +11,8 @@ use App\Services\Experiences\ProviderUnavailableException;
 use Carbon\CarbonImmutable;
 use Illuminate\Container\Attributes\Config;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use PDOException;
 
 class LoadProviderExperiences
 {
@@ -23,12 +25,13 @@ class LoadProviderExperiences
     /**
      * List today's experiences from one provider, calling it only when the stored ones are missing or expired.
      *
-     * If the provider is unavailable, today's stored experiences are returned even when expired.
+     * If the provider fails, today's stored experiences are returned even when expired. If the database
+     * fails to store the provider's answer, the experiences are returned anyway.
      *
      * @return list<Experience>
      *
-     * @throws CityNotFoundException
-     * @throws ProviderUnavailableException
+     * @throws CityNotFoundException When the provider does not know the city and nothing is stored for today.
+     * @throws ProviderUnavailableException When the provider is unavailable and nothing is stored for today.
      */
     public function handle(ExperienceProvider $provider, string $city): array
     {
@@ -36,25 +39,42 @@ class LoadProviderExperiences
         $snapshot = $this->findSnapshot($provider->name(), $city, $today);
 
         if ($snapshot?->isFresh($this->ttlMinutes)) {
-            return $this->experiencesFrom($snapshot);
+            return $this->toExperiences($snapshot->experiences->all(), $provider->name());
         }
 
         try {
-            $experiences = $provider->todayExperiences($city);
-        } catch (ProviderUnavailableException $exception) {
+            $experiences = array_map(StoredExperience::fromExperience(...), $provider->todayExperiences($city));
+        } catch (CityNotFoundException|ProviderUnavailableException $exception) {
             if ($snapshot === null) {
                 throw $exception;
             }
 
-            report($exception);
+            $this->logFailure($exception, $provider->name(), $city);
 
-            return $this->experiencesFrom($snapshot);
+            return $this->toExperiences($snapshot->experiences->all(), $provider->name());
         }
 
-        $refreshedSnapshot = $this->store($provider->name(), $city, $today, $experiences);
-        $this->deleteExpiredSnapshots($today);
+        try {
+            $this->store($provider->name(), $city, $today, $experiences);
+            $this->deleteExpiredSnapshots($today);
+        } catch (PDOException $exception) {
+            // Not only QueryException: a lock error when the transaction starts is a plain PDOException.
+            report($exception);
+        }
 
-        return $this->experiencesFrom($refreshedSnapshot);
+        return $this->toExperiences($experiences, $provider->name());
+    }
+
+    private function logFailure(CityNotFoundException|ProviderUnavailableException $exception, string $provider, string $city): void
+    {
+        if ($exception instanceof ProviderUnavailableException) {
+            report($exception);
+
+            return;
+        }
+
+        // report() ignores this exception, but here the provider contradicts the answer it gave earlier today.
+        Log::warning($exception->getMessage(), ['provider' => $provider, 'city' => $city, 'exception' => $exception]);
     }
 
     private function findSnapshot(string $provider, string $city, CarbonImmutable $date): ?ExperienceSnapshot
@@ -69,11 +89,11 @@ class LoadProviderExperiences
     /**
      * Replace the experiences of the day, so the ones the provider no longer lists are removed.
      *
-     * @param  list<Experience>  $experiences
+     * @param  list<StoredExperience>  $experiences
      */
-    private function store(string $provider, string $city, CarbonImmutable $date, array $experiences): ExperienceSnapshot
+    private function store(string $provider, string $city, CarbonImmutable $date, array $experiences): void
     {
-        return DB::transaction(function () use ($provider, $city, $date, $experiences): ExperienceSnapshot {
+        DB::transaction(function () use ($provider, $city, $date, $experiences): void {
             // Must be the first statement: starting with a write takes SQLite's write lock right away,
             // while upgrading from a read fails if another request wrote in the meantime. PHP 8.3
             // needs this because Laravel ignores the "transaction_mode" option before PHP 8.4.
@@ -95,26 +115,27 @@ class LoadProviderExperiences
                 ->firstOrFail();
 
             $snapshot->experiences()->delete();
-            $snapshot->experiences()->saveMany(array_map(StoredExperience::fromExperience(...), $experiences));
-
-            return $snapshot;
+            $snapshot->experiences()->saveMany($experiences);
         });
     }
 
     private function deleteExpiredSnapshots(CarbonImmutable $today): void
     {
+        // Today counts as one of the retention days and is always kept.
         ExperienceSnapshot::query()
-            ->where('date', '<', $today->subDays($this->retentionDays)->toDateString())
+            ->where('date', '<=', $today->subDays(max($this->retentionDays, 1))->toDateString())
             ->delete();
     }
 
     /**
+     * @param  array<int, StoredExperience>  $experiences
      * @return list<Experience>
      */
-    private function experiencesFrom(ExperienceSnapshot $snapshot): array
+    private function toExperiences(array $experiences, string $source): array
     {
-        return array_values($snapshot->experiences
-            ->map(fn (StoredExperience $stored): Experience => $stored->toExperience($snapshot->provider, $this->timezone))
-            ->all());
+        return array_values(array_map(
+            fn (StoredExperience $stored): Experience => $stored->toExperience($source, $this->timezone),
+            $experiences,
+        ));
     }
 }

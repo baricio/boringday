@@ -25,8 +25,9 @@ return [
     |--------------------------------------------------------------------------
     |
     | Stored experiences younger than "ttl_minutes" are served without calling
-    | the external API. Those from more than "retention_days" days ago are
-    | deleted from the database whenever new experiences are stored.
+    | the external API. The database keeps the last "retention_days" days,
+    | including today. Older ones are deleted only after new experiences
+    | are stored, so they remain while the external APIs are failing.
     |
     */
 
