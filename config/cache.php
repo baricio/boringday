@@ -1,7 +1,5 @@
 <?php
 
-use App\Data\Experience;
-use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
 
 return [
@@ -133,9 +131,6 @@ return [
     |
     */
 
-    'serializable_classes' => [
-        Experience::class,
-        CarbonImmutable::class,
-    ],
+    'serializable_classes' => false,
 
 ];

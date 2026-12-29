@@ -1,7 +1,7 @@
 <?php
 
-use App\Services\Sympla\CityNotFoundException;
-use App\Services\Sympla\SymplaUnavailableException;
+use App\Services\Experiences\CityNotFoundException;
+use App\Services\Experiences\ProviderUnavailableException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Http\JsonResponse;
@@ -25,7 +25,7 @@ return Application::configure(basePath: dirname(__DIR__))
             Response::HTTP_NOT_FOUND,
         ));
 
-        $exceptions->render(fn (SymplaUnavailableException $exception): JsonResponse => response()->json(
+        $exceptions->render(fn (ProviderUnavailableException $exception): JsonResponse => response()->json(
             ['message' => 'Experiences are temporarily unavailable. Please try again later.'],
             Response::HTTP_BAD_GATEWAY,
         ));

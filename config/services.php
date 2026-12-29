@@ -30,7 +30,6 @@ return [
 
     'sympla' => [
         'url' => env('SYMPLA_URL', 'https://www.sympla.com.br/eventos.data'),
-        'timezone' => env('SYMPLA_TIMEZONE', 'America/Sao_Paulo'),
         'connect_timeout' => (int) env('SYMPLA_CONNECT_TIMEOUT', 3),
         'timeout' => (int) env('SYMPLA_TIMEOUT', 10),
     ],

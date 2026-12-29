@@ -14,11 +14,12 @@ class ExperienceResource extends JsonResource
     /**
      * Transform the resource into an array.
      *
-     * @return array{title: ?string, url: ?string, location: ?string, startsAt: ?string, endsAt: ?string, image: ?string, price: array{from: ?int}}
+     * @return array{source: string, title: ?string, url: ?string, location: ?string, startsAt: ?string, endsAt: ?string, image: ?string, price: array{from: ?int}}
      */
     public function toArray(Request $request): array
     {
         return [
+            'source' => $this->source,
             'title' => $this->title,
             'url' => $this->url,
             'location' => $this->location,
